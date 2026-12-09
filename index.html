@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Student Timetable Planner</title>
+<style>
+  :root { --ink:#16302f; --paper:#f1f5f4; --card:#fff; --line:#cfdad8; --accent:#0f6b62;
+          --class:#dbeafe; --lab:#e0f2e9; --study:#f3e8ff; --assignment:#fff1cc; --exam:#ffd9d6; --bad:#b42318; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: Georgia, "Times New Roman", serif; background:var(--paper); color:var(--ink); line-height:1.5; }
+  header { background:var(--ink); color:#fff; padding:20px 16px; }
+  header h1 { margin:0; font-size:1.6rem; }
+  header p { margin:4px 0 0; opacity:.8; font-family: Arial, sans-serif; font-size:.9rem; }
+  main { max-width:1100px; margin:0 auto; padding:16px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:16px; margin-bottom:16px; }
+  h2 { margin:0 0 12px; font-size:1.2rem; }
+  label { display:block; font-family:Arial,sans-serif; font-size:.85rem; margin-bottom:4px; }
+  input, select, button { font:inherit; font-family:Arial,sans-serif; padding:8px; border:1px solid var(--line); border-radius:6px; width:100%; }
+  button { background:var(--accent); color:#fff; border:0; cursor:pointer; }
+  .form-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; align-items:end; }
+  .hidden { display:none; }
+  .alert { padding:10px 12px; border-radius:6px; margin-bottom:12px; font-family:Arial,sans-serif; font-size:.9rem; }
+  .alert.warn { background:#fff1cc; border:1px solid #e0b100; }
+  .alert.bad  { background:#ffe3e0; border:1px solid var(--bad); }
+  .week { display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); gap:8px; }
+  .day h3 { margin:0 0 6px; font-size:1rem; border-bottom:2px solid var(--accent); }
+  .item { border-radius:6px; padding:6px 8px; margin-bottom:6px; font-family:Arial,sans-serif; font-size:.82rem; border:1px solid transparent; }
+  .item b { display:block; }
+  .item.Class{background:var(--class)} .item.Lab{background:var(--lab)} .item.Study{background:var(--study)}
+  .item.clash { border:2px solid var(--bad); }
+  .item button { width:auto; padding:2px 8px; margin-top:4px; background:transparent; color:var(--bad); border:1px solid var(--bad); font-size:.75rem; }
+  .empty { color:#667; font-family:Arial,sans-serif; font-size:.85rem; }
+  ul { margin:0; padding-left:18px; font-family:Arial,sans-serif; font-size:.9rem; }
+  li { margin-bottom:4px; }
+  .tag { display:inline-block; padding:0 6px; border-radius:4px; font-size:.75rem; }
+  .tag.Assignment{background:var(--assignment)} .tag.Exam{background:var(--exam)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Smart Student Timetable Planner</h1>
+  <p>Add your classes, labs, study time, assignments and exams. Clashes and deadlines show up automatically.</p>
+</header>
+
+<main>
+  <div id="alerts"></div>
+
+  <section>
+    <h2>Add an activity</h2>
+    <div class="form-grid">
+      <div><label for="title">Title</label><input id="title" placeholder="e.g. Mathematics"></div>
+      <div><label for="type">Type</label>
+        <select id="type">
+          <option>Class</option><option>Lab</option><option>Study</option>
+          <option>Assignment</option><option>Exam</option>
+        </select></div>
+      <div id="dayBox"><label for="day">Day (repeats every week)</label>
+        <select id="day">
+          <option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option>
+          <option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option>
+        </select></div>
+      <div id="dateBox" class="hidden"><label for="date">Due date</label><input id="date" type="date"></div>
+      <div><label for="start" id="startLabel">Starts at</label><input id="start" type="time" value="09:00"></div>
+      <div id="endBox"><label for="end">Ends at</label><input id="end" type="time" value="10:00"></div>
+      <div><button id="addBtn">Add activity</button></div>
+    </div>
+  </section>
+
+  <section><h2>My week</h2><div id="week" class="week"></div></section>
+  <section><h2>Assignments and exams</h2><ul id="deadlines"></ul></section>
+  <section><h2>Free time for self-study (1 hour or more, between 8:00 and 20:00)</h2><ul id="freeSlots"></ul></section>
+</main>
+
+<script>
+const DAYS = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
+const WEEKLY = ["Class","Lab","Study"];
+let items = load();
+
+function load() {
+  try { return JSON.parse(localStorage.getItem("timetable")) || []; }
+  catch (e) { return []; }
+}
+function save() {
+  try { localStorage.setItem("timetable", JSON.stringify(items)); }
+  catch (e) { alert("Could not save. Your browser may be blocking storage."); }
+}
+
+const $ = id => document.getElementById(id);
+const toMin = t => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+const toTime = m => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+const isWeekly = it => WEEKLY.includes(it.type);
+
+function clashes(a, b) {
+  if (a.id === b.id) return false;
+  if (isWeekly(a) && isWeekly(b))
+    return a.day === b.day && toMin(a.start) < toMin(b.end) && toMin(b.start) < toMin(a.end);
+  if (!isWeekly(a) && !isWeekly(b))
+    return a.date === b.date && a.start === b.start;
+  return false;
+}
+const hasClash = it => items.some(other => clashes(it, other));
+
+$("type").addEventListener("change", () => {
+  const weekly = WEEKLY.includes($("type").value);
+  $("dayBox").classList.toggle("hidden", !weekly);
+  $("endBox").classList.toggle("hidden", !weekly);
+  $("dateBox").classList.toggle("hidden", weekly);
+  $("startLabel").textContent = weekly ? "Starts at" : "Due time";
+});
+
+$("addBtn").addEventListener("click", () => {
+  const type = $("type").value;
+  const weekly = WEEKLY.includes(type);
+  const it = {
+    id: Date.now(),
+    title: $("title").value.trim(),
+    type: type,
+    day: Number($("day").value),
+    date: $("date").value,
+    start: $("start").value,
+    end: weekly ? $("end").value : $("start").value
+  };
+  if (!it.title) return alert("Please enter a title.");
+  if (!it.start) return alert("Please choose a time.");
+  if (weekly && toMin(it.end) <= toMin(it.start)) return alert("The end time must be after the start time.");
+  if (!weekly && !it.date) return alert("Please choose a due date.");
+  if (items.some(other => clashes(it, other)) &&
+      !confirm("This overlaps with another activity. Add it anyway?")) return;
+  items.push(it);
+  save();
+  $("title").value = "";
+  render();
+});
+
+function removeItem(id) {
+  items = items.filter(it => it.id !== id);
+  save();
+  render();
+}
+
+function renderWeek() {
+  $("week").innerHTML = "";
+  DAYS.forEach((name, d) => {
+    const col = document.createElement("div");
+    col.className = "day";
+    col.innerHTML = "<h3>" + name + "</h3>";
+    const todays = items.filter(it => isWeekly(it) && it.day === d)
+                        .sort((a, b) => toMin(a.start) - toMin(b.start));
+    if (todays.length === 0) col.innerHTML += '<p class="empty">Nothing planned</p>';
+    todays.forEach(it => {
+      const box = document.createElement("div");
+      box.className = "item " + it.type + (hasClash(it) ? " clash" : "");
+      const b = document.createElement("b");
+      b.textContent = it.title;
+      box.append(b, it.start + " – " + it.end + " (" + it.type + ")");
+      if (hasClash(it)) box.append(document.createElement("br"), "⚠ Clash");
+      const del = document.createElement("button");
+      del.textContent = "Delete";
+      del.onclick = () => removeItem(it.id);
+      box.append(document.createElement("br"), del);
+      col.append(box);
+    });
+    $("week").append(col);
+  });
+}
+
+function daysLeft(dateStr) {
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const due = new Date(dateStr + "T00:00:00");
+  return Math.round((due - today) / 86400000);
+}
+
+function renderDeadlines() {
+  const list = $("deadlines"), alerts = $("alerts");
+  list.innerHTML = ""; alerts.innerHTML = "";
+  const due = items.filter(it => !isWeekly(it))
+                   .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
+  if (due.length === 0) list.innerHTML = '<li class="empty">No assignments or exams yet.</li>';
+
+  due.forEach(it => {
+    const n = daysLeft(it.date);
+    const text = n < 0 ? "passed" : n === 0 ? "due today" : n === 1 ? "due tomorrow" : "in " + n + " days";
+    const li = document.createElement("li");
+    li.innerHTML = '<span class="tag ' + it.type + '">' + it.type + "</span> ";
+    li.append(it.title + " – " + it.date + " " + it.start + " (" + text + ") ");
+    const del = document.createElement("button");
+    del.textContent = "Delete";
+    del.style.cssText = "width:auto;padding:1px 6px;background:none;color:#b42318;border:1px solid #b42318";
+    del.onclick = () => removeItem(it.id);
+    li.append(del);
+    list.append(li);
+
+    if (n >= 0 && n <= 2) {
+      const a = document.createElement("div");
+      a.className = "alert " + (n === 0 ? "bad" : "warn");
+      a.textContent = "Reminder: " + it.type + " “" + it.title + "” is " + text + " at " + it.start + ".";
+      alerts.append(a);
+    }
+  });
+  if (items.some(hasClash)) {
+    const c = document.createElement("div");
+    c.className = "alert bad";
+    c.textContent = "Some activities overlap. Look for the red outlines in your week.";
+    alerts.append(c);
+  }
+}
+
+function renderFree() {
+  const list = $("freeSlots");
+  list.innerHTML = "";
+  DAYS.forEach((name, d) => {
+    const busy = items.filter(it => isWeekly(it) && it.day === d)
+                      .map(it => [toMin(it.start), toMin(it.end)])
+                      .sort((a, b) => a[0] - b[0]);
+    let cursor = 8 * 60;
+    const gaps = [];
+    busy.forEach(([s, e]) => {
+      if (s - cursor >= 60) gaps.push(toTime(cursor) + "–" + toTime(s));
+      cursor = Math.max(cursor, e);
+    });
+    if (20 * 60 - cursor >= 60) gaps.push(toTime(cursor) + "–" + toTime(20 * 60));
+    const li = document.createElement("li");
+    li.textContent = name + ": " + (gaps.length ? gaps.join(", ") : "no free hour");
+    list.append(li);
+  });
+}
+
+function render() { renderWeek(); renderDeadlines(); renderFree(); }
+render();
+</script>
+</body>
+</html>
